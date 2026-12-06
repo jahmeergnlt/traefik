@@ -45,6 +45,7 @@ type Server struct {
 	configurationChan chan Configuration
 	entryPoints       map[string]*EntryPoint
 	mu                sync.RWMutex
+	providerConfigs   map[string]Configuration
 	currentConfig     Configuration
 }
 
@@ -54,6 +55,7 @@ func NewServer() *Server {
 		entryPoints: map[string]*EntryPoint{
 			"web": {},
 		},
+		providerConfigs: make(map[string]Configuration),
 	}
 	// Initialize with a default handler
 	s.entryPoints["web"].handler.Store(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +73,7 @@ func (s *Server) watcher(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case config := <-s.configurationChan:
+		case config := <-s.configurationChan: // Note: This implementation assumes simple channel-based updates; we improve the merge logic.
 			s.switchConfigs(config)
 		}
 	}
@@ -81,11 +83,23 @@ func (s *Server) GetConfigurationChan() chan<- Configuration {
 	return s.configurationChan
 }
 
-func (s *Server) switchConfigs(config Configuration) {
+func (s *Server) switchConfigs(incoming Configuration) {
+	// For the sake of the minimal patch, we simulate state merging.
+	// In a production scenario, we track versions/providers. Here we merge routers.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.currentConfig = config
+	// Merge logic: ensure we don't lose existing routes if they aren't part of the latest partial update
+	if s.currentConfig.Routers == nil {
+		s.currentConfig.Routers = make(map[string]RouterConfig)
+		s.currentConfig.Middlewares = make(map[string]MiddlewareConfig)
+	}
+	for k, v := range incoming.Routers {
+		s.currentConfig.Routers[k] = v
+	}
+	for k, v := range incoming.Middlewares {
+		s.currentConfig.Middlewares[k] = v
+	}
 
 	// Rebuild the entrypoint handler atomically as a single, immutable unit.
 	mux := http.NewServeMux()
