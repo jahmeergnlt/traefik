@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -85,8 +86,6 @@ func (s *Server) switchConfigs(config Configuration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.currentConfig = config
-
 	// Rebuild the entrypoint handler atomically as a single, immutable unit.
 	mux := http.NewServeMux()
 
@@ -104,11 +103,27 @@ func (s *Server) switchConfigs(config Configuration) {
 			}
 		}
 
-		mux.Handle(cfg.Path, handler)
+		if !registerRoute(mux, cfg.Path, handler) {
+			return
+		}
 	}
 
-	// Swap the active entrypoint handler atomically
-	s.entryPoints["web"].handler.Store(mux)
+	// Match the concrete type stored by NewServer.
+	s.entryPoints["web"].handler.Store(http.HandlerFunc(mux.ServeHTTP))
+	s.currentConfig = config
+}
+
+// ServeMux reports invalid or conflicting patterns by panicking. Limit
+// recovery to registration so a bad route discards the entire candidate mux.
+func registerRoute(mux *http.ServeMux, path string, handler http.Handler) (ok bool) {
+	defer func() {
+		if err := recover(); err != nil {
+			log.Printf("Rejecting configuration during route registration: %v", err)
+			ok = false
+		}
+	}()
+	mux.Handle(path, handler)
+	return true
 }
 
 func (s *Server) buildMiddleware(cfg MiddlewareConfig, next http.Handler) http.Handler {
