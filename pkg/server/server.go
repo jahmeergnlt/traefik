@@ -85,8 +85,6 @@ func (s *Server) switchConfigs(config Configuration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.currentConfig = config
-
 	// Rebuild the entrypoint handler atomically as a single, immutable unit.
 	mux := http.NewServeMux()
 
@@ -106,6 +104,9 @@ func (s *Server) switchConfigs(config Configuration) {
 
 		mux.Handle(cfg.Path, handler)
 	}
+
+	// Update the current configuration after building the new handler
+	s.currentConfig = config
 
 	// Swap the active entrypoint handler atomically
 	s.entryPoints["web"].handler.Store(mux)
